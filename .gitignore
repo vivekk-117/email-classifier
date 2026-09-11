@@ -1,0 +1,29 @@
+# ─── Secrets & Credentials (NEVER push these) ────────────────
+.env
+credentials/
+token.json
+*.json.bak
+
+# ─── Local-only files ─────────────────────────────────────────
+auth.py
+venv/
+.venv/
+
+# ─── Python ───────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+
+# ─── IDE ──────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ─── OS ───────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
