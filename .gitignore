@@ -1,29 +1,33 @@
 # ─── Secrets & Credentials (NEVER push these) ────────────────
 .env
+.env.*
+!.env.example
 credentials/
 token.json
+credentials.json
 *.json.bak
 
-# ─── Local-only files ─────────────────────────────────────────
-auth.py
+# ─── Virtual Environments ─────────────────────────────────────
 venv/
 .venv/
+env/
 
-# ─── Python ───────────────────────────────────────────────────
+# ─── Python & Test Caches ─────────────────────────────────────
 __pycache__/
 *.py[cod]
 *.so
 *.egg-info/
 dist/
 build/
+.pytest_cache/
+.coverage
+htmlcov/
 
-# ─── IDE ──────────────────────────────────────────────────────
+# ─── IDE & OS ─────────────────────────────────────────────────
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# ─── OS ───────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db

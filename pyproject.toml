@@ -1,0 +1,12 @@
+[project]
+name = "syndicate-inbox-os"
+version = "2.0.0"
+description = "AI-powered Gmail classification, PDF attachment extraction, and triage dashboard for syndicate fund managers."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["pipeline_worker", "dashboard", "scripts"]
+addopts = "-v"

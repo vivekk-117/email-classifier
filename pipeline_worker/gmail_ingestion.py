@@ -224,40 +224,54 @@ def _extract_headers(headers: list[dict[str, str]]) -> dict[str, str]:
     return out
 
 
+def _is_pdf_part(part: dict[str, Any]) -> bool:
+    """Return True if a MIME part represents a PDF attachment."""
+    mime = part.get("mimeType", "").lower()
+    filename = part.get("filename", "").lower()
+    return mime == "application/pdf" or (
+        mime == "application/octet-stream" and filename.endswith(".pdf")
+    )
+
+
 def _download_pdf_attachments(
     service: Resource, message_id: str, payload: dict[str, Any]
 ) -> list[str]:
     """
-    Download PDF attachments to temp files, returning a list of file paths.
+    Recursively walk MIME parts and download PDF attachments to temp files.
     """
     paths: list[str] = []
 
-    for part in payload.get("parts", []):
-        filename = part.get("filename", "")
-        mime = part.get("mimeType", "")
-        body = part.get("body", {})
+    def _walk(node: dict[str, Any]) -> None:
+        filename = os.path.basename(node.get("filename", "") or "attachment.pdf")
+        body = node.get("body", {})
         att_id = body.get("attachmentId")
 
-        if not att_id or mime != "application/pdf":
-            continue
+        if att_id and _is_pdf_part(node):
+            att = (
+                service.users()
+                .messages()
+                .attachments()
+                .get(userId="me", messageId=message_id, id=att_id)
+                .execute()
+            )
+            data = base64.urlsafe_b64decode(att["data"])
 
-        att = (
-            service.users()
-            .messages()
-            .attachments()
-            .get(userId="me", messageId=message_id, id=att_id)
-            .execute()
-        )
-        data = base64.urlsafe_b64decode(att["data"])
+            safe_prefix = "".join(
+                c if c.isalnum() or c in ("-", "_", ".") else "_"
+                for c in filename
+            )[:40]
+            tmp = tempfile.NamedTemporaryFile(
+                delete=False, suffix=".pdf", prefix=f"{safe_prefix}_"
+            )
+            tmp.write(data)
+            tmp.close()
+            paths.append(tmp.name)
+            logger.info("Downloaded attachment: %s → %s", filename, tmp.name)
 
-        tmp = tempfile.NamedTemporaryFile(
-            delete=False, suffix=".pdf", prefix=f"{filename}_"
-        )
-        tmp.write(data)
-        tmp.close()
-        paths.append(tmp.name)
-        logger.info("Downloaded attachment: %s → %s", filename, tmp.name)
+        for child in node.get("parts", []):
+            _walk(child)
 
+    _walk(payload)
     return paths
 
 
@@ -265,7 +279,8 @@ def _download_pdf_attachments(
 
 def fetch_unread_emails(service: Resource) -> list[dict[str, Any]]:
     """
-    Return a list of dicts for every unread inbox message:
+    Return a list of dicts for every unread inbox message not yet tagged
+    with ``Processed-AI``:
         {
             "gmail_id":    str,
             "message_id":  str,   # RFC-822 Message-ID header
@@ -275,15 +290,25 @@ def fetch_unread_emails(service: Resource) -> list[dict[str, Any]]:
             "body":        str,   # plain-text body
             "attachments": [str], # temp file paths for PDFs
         }
-    Each message is tagged with the *Processing-AI* label immediately.
     """
-    results = (
-        service.users()
-        .messages()
-        .list(userId="me", q="is:unread label:inbox -label:Processed-AI")
-        .execute()
-    )
-    messages_meta = results.get("messages", [])
+    messages_meta: list[dict[str, Any]] = []
+    page_token: str | None = None
+
+    while True:
+        results = (
+            service.users()
+            .messages()
+            .list(
+                userId="me",
+                q="is:unread label:inbox -label:Processed-AI",
+                pageToken=page_token,
+            )
+            .execute()
+        )
+        messages_meta.extend(results.get("messages", []))
+        page_token = results.get("nextPageToken")
+        if not page_token:
+            break
 
     if not messages_meta:
         logger.info("No unread messages found.")
@@ -302,9 +327,6 @@ def fetch_unread_emails(service: Resource) -> list[dict[str, Any]]:
 
         payload = msg.get("payload", {})
         headers = _extract_headers(payload.get("headers", []))
-
-        # Tag immediately so concurrent runs don't double-process
-        apply_label(service, gmail_id, PROCESSING_LABEL)
 
         body = _extract_plain_text(payload)
         pdf_paths = _download_pdf_attachments(service, gmail_id, payload)

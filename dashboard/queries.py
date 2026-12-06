@@ -18,22 +18,41 @@ from typing import Generator
 import pandas as pd
 import psycopg2
 import psycopg2.extras
+import streamlit as st
 
 psycopg2.extras.register_uuid()
 
 
+def _get_setting(key: str, default: str = "") -> str:
+    """Read configuration from environment variables or Streamlit secrets."""
+    val = os.getenv(key)
+    if val:
+        return val
+    try:
+        if key in st.secrets:
+            return str(st.secrets[key])
+    except Exception:
+        pass
+    return default
+
+
 def _dsn() -> str:
     """Return a connection string, preferring DATABASE_URL if set."""
-    url = os.getenv("DATABASE_URL")
+    url = _get_setting("DATABASE_URL")
     if url:
         return url
-    return (
-        f"host={os.getenv('DB_HOST', 'db')} "
-        f"port={os.getenv('DB_PORT', '5432')} "
-        f"dbname={os.getenv('DB_NAME', 'inbox_os')} "
-        f"user={os.getenv('DB_USER', 'syndicate')} "
-        f"password={os.getenv('DB_PASS', 'changeme_strong_password')}"
-    )
+
+    host = _get_setting("DB_HOST", "db")
+    port = _get_setting("DB_PORT", "5432")
+    dbname = _get_setting("DB_NAME", "inbox_os")
+    user = _get_setting("DB_USER")
+    password = _get_setting("DB_PASS")
+    if not user or not password:
+        raise RuntimeError(
+            "Database credentials not configured. Set DATABASE_URL or DB_USER/DB_PASS."
+        )
+
+    return f"host={host} port={port} dbname={dbname} user={user} password={password}"
 
 
 @contextmanager
@@ -53,6 +72,7 @@ def _query_df(sql: str, params: tuple = ()) -> pd.DataFrame:
 
 # ── Overview / aggregate metrics ──────────────────────────────────────────────
 
+@st.cache_data(ttl=60)
 def get_total_email_count() -> int:
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -60,6 +80,7 @@ def get_total_email_count() -> int:
             return cur.fetchone()[0]
 
 
+@st.cache_data(ttl=60)
 def get_category_counts() -> pd.DataFrame:
     """Number of emails per primary_category."""
     sql = """
@@ -72,6 +93,7 @@ def get_category_counts() -> pd.DataFrame:
     return _query_df(sql)
 
 
+@st.cache_data(ttl=60)
 def get_urgency_distribution() -> pd.DataFrame:
     """Urgency breakdown (High / Medium / Low)."""
     sql = """
@@ -80,11 +102,17 @@ def get_urgency_distribution() -> pd.DataFrame:
           FROM emails
          WHERE metadata->>'urgency' IS NOT NULL
          GROUP BY urgency
-         ORDER BY count DESC
+         ORDER BY CASE metadata->>'urgency'
+             WHEN 'High' THEN 1
+             WHEN 'Medium' THEN 2
+             WHEN 'Low' THEN 3
+             ELSE 4
+         END
     """
     return _query_df(sql)
 
 
+@st.cache_data(ttl=60)
 def get_daily_volume() -> pd.DataFrame:
     """Emails received per day (last 30 days)."""
     sql = """
@@ -98,6 +126,7 @@ def get_daily_volume() -> pd.DataFrame:
     return _query_df(sql)
 
 
+@st.cache_data(ttl=60)
 def get_action_required_count() -> int:
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -110,12 +139,14 @@ def get_action_required_count() -> int:
 
 # ── Category-specific queries ────────────────────────────────────────────────
 
+@st.cache_data(ttl=60)
 def get_emails_by_category(category: str) -> pd.DataFrame:
     """Return all emails for a given category with JSONB fields unpacked."""
     sql = """
         SELECT id,
                sender,
                subject,
+               body_preview,
                received_at,
                metadata->>'intent'          AS intent,
                metadata->>'urgency'         AS urgency,
@@ -139,6 +170,7 @@ def get_emails_by_category(category: str) -> pd.DataFrame:
 
 # ── Urgent action queue ──────────────────────────────────────────────────────
 
+@st.cache_data(ttl=60)
 def get_urgent_actions() -> pd.DataFrame:
     """
     Emails where action_required is true OR urgency is 'High'.
@@ -147,6 +179,7 @@ def get_urgent_actions() -> pd.DataFrame:
         SELECT id,
                sender,
                subject,
+               body_preview,
                primary_category            AS category,
                received_at,
                metadata->>'intent'          AS intent,

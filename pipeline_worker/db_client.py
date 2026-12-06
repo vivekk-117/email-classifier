@@ -10,7 +10,8 @@ import json
 import logging
 import os
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Generator
 
 import psycopg2
@@ -27,14 +28,33 @@ def _dsn() -> str:
     database_url = os.getenv("DATABASE_URL")
     if database_url:
         return database_url
-        
-    return (
-        f"host={os.getenv('DB_HOST', 'db')} "
-        f"port={os.getenv('DB_PORT', '5432')} "
-        f"dbname={os.getenv('DB_NAME', 'inbox_os')} "
-        f"user={os.getenv('DB_USER', 'syndicate')} "
-        f"password={os.getenv('DB_PASS', 'changeme_strong_password')}"
-    )
+
+    host = os.getenv("DB_HOST", "db")
+    port = os.getenv("DB_PORT", "5432")
+    dbname = os.getenv("DB_NAME", "inbox_os")
+    user = os.getenv("DB_USER", "")
+    password = os.getenv("DB_PASS", "")
+    if not user or not password:
+        raise RuntimeError(
+            "Database credentials not configured. Set DATABASE_URL or DB_USER/DB_PASS."
+        )
+
+    return f"host={host} port={port} dbname={dbname} user={user} password={password}"
+
+
+def _parse_received_at(value: str | datetime) -> datetime:
+    """Parse an RFC-2822 email date string into a timezone-aware UTC datetime."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+    if isinstance(value, str) and value.strip():
+        try:
+            dt = parsedate_to_datetime(value)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            pass
+
+    return datetime.now(timezone.utc)
 
 
 @contextmanager
@@ -77,15 +97,7 @@ def insert_email(
 
     # Truncate the body preview to a sensible length
     preview = (body_preview or "")[:2000]
-
-    # If received_at is a string, try to parse it; fall back to now().
-    if isinstance(received_at, str):
-        try:
-            received_at = datetime.strptime(
-                received_at, "%a, %d %b %Y %H:%M:%S %z"
-            )
-        except (ValueError, TypeError):
-            received_at = datetime.utcnow()
+    parsed_received_at = _parse_received_at(received_at)
 
     try:
         with get_connection() as conn:
@@ -97,7 +109,7 @@ def insert_email(
                         sender,
                         subject,
                         preview,
-                        received_at,
+                        parsed_received_at,
                         primary_category,
                         json.dumps(metadata),
                     ),

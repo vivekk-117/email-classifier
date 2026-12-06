@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
 GENERATE_URL = "https://api.groq.com/openai/v1/chat/completions"
+MAX_ATTACHMENT_CHARS = 6000
 
 VALID_CATEGORIES = [
     "Deal Sourcing",
@@ -42,7 +43,7 @@ return a **single valid JSON object** (no markdown fences, no extra text)
 with exactly these keys:
 
 {
-  "primary_category": "<one of the 7 categories below>",
+  "primary_category": "<one of the 8 categories below>",
   "intent": "<1-sentence summary of what the sender wants>",
   "urgency": "<High | Medium | Low>",
   "action_required": <true | false>,
@@ -75,7 +76,7 @@ def _build_user_prompt(subject: str, body: str, attachment_text: str) -> str:
     parts = [f"Subject: {subject}", "", "Body:", body]
     if attachment_text.strip():
         # Truncate very long attachments to keep within context window
-        truncated = attachment_text[:6000]
+        truncated = attachment_text[:MAX_ATTACHMENT_CHARS]
         parts.extend(["", "--- Attached Document Text ---", truncated])
     return "\n".join(parts)
 
@@ -107,6 +108,15 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
     return {}
 
 
+def _normalize_str_list(value: Any) -> list[str]:
+    """Coerce an LLM list field into a clean list of strings."""
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []
+
+
 def _validate_result(data: dict[str, Any]) -> dict[str, Any]:
     """Ensure the parsed dict conforms to expected shape and values."""
     category = data.get("primary_category", "Others")
@@ -121,14 +131,18 @@ def _validate_result(data: dict[str, Any]) -> dict[str, Any]:
     if urgency not in ("High", "Medium", "Low"):
         urgency = "Low"
 
+    intent = data.get("intent", "")
+    if not isinstance(intent, str):
+        intent = str(intent) if intent is not None else ""
+
     return {
         "primary_category": category,
         "metadata": {
-            "intent": data.get("intent", ""),
+            "intent": intent.strip(),
             "urgency": urgency,
             "action_required": bool(data.get("action_required", False)),
-            "dollar_amounts": data.get("dollar_amounts", []),
-            "entities": data.get("entities", []),
+            "dollar_amounts": _normalize_str_list(data.get("dollar_amounts")),
+            "entities": _normalize_str_list(data.get("entities")),
         },
     }
 
@@ -145,21 +159,26 @@ def classify_email(
 
     On failure, returns a sensible default so the pipeline never crashes.
     """
+    if not GROQ_API_KEY:
+        logger.error("GROQ_API_KEY is not set; returning default classification.")
+        return _validate_result({})
+
     user_prompt = _build_user_prompt(subject, body, attachment_text)
 
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
     }
 
     payload = {
         "model": GROQ_MODEL,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt}
+            {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
         "max_tokens": 512,
+        "response_format": {"type": "json_object"},
     }
 
     try:

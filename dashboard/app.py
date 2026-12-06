@@ -166,6 +166,11 @@ def render_email_card(row, show_category: bool = False) -> None:
         if row.get("action_required"):
             st.markdown('<span class="badge-action">⚡ Action Required</span>', unsafe_allow_html=True)
 
+        preview = (row.get("body_preview") or "").strip()
+        if preview:
+            snippet = preview[:400] + ("…" if len(preview) > 400 else "")
+            st.caption(snippet)
+
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 
@@ -193,7 +198,7 @@ with st.sidebar:
         st.cache_data.clear()
 
     st.markdown("---")
-    st.caption("v1.1 · Local-first AI Pipeline")
+    st.caption("v2.0 · Groq + PostgreSQL/Supabase")
 
 
 # ── 1. Overview Pipeline ─────────────────────────────────────────────────────
@@ -314,7 +319,7 @@ def render_deal_sourcing() -> None:
     col1, col2, col3 = st.columns(3)
     col1.metric("📧 Sourcing Emails", len(df))
     col2.metric("🔴 High Urgency", int((df["urgency"] == "High").sum()))
-    col3.metric("⚡ Action Required", int(df["action_required"].sum()))
+    col3.metric("⚡ Action Required", int(df["action_required"].fillna(False).astype(bool).sum()))
 
     st.markdown("---")
 
@@ -336,12 +341,12 @@ def render_lp_tracker() -> None:
 
     col1, col2 = st.columns(2)
     col1.metric("📧 Total LP Emails", len(df))
-    col2.metric("⚡ Pending Actions", int(df["action_required"].sum()))
+    col2.metric("⚡ Pending Actions", int(df["action_required"].fillna(False).astype(bool).sum()))
 
     st.markdown("---")
 
     # Highlight action items at the top
-    action_df = df[df["action_required"] == True]  # noqa: E712
+    action_df = df[df["action_required"].fillna(False).astype(bool)]
     if not action_df.empty:
         st.markdown("#### 🔔 Action Items")
         for _, row in action_df.iterrows():
@@ -394,7 +399,7 @@ def render_others() -> None:
     col1, col2, col3 = st.columns(3)
     col1.metric("📧 Total", len(df))
     col2.metric("🔴 High Urgency", int((df["urgency"] == "High").sum()))
-    col3.metric("⚡ Action Required", int(df["action_required"].sum()))
+    col3.metric("⚡ Action Required", int(df["action_required"].fillna(False).astype(bool).sum()))
 
     st.markdown("---")
 

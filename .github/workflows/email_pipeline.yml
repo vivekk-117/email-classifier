@@ -6,6 +6,10 @@ on:
     - cron: '*/10 * * * *'
   workflow_dispatch:  # Allow manual trigger from GitHub UI
 
+concurrency:
+  group: email-classification-pipeline
+  cancel-in-progress: false
+
 env:
   GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
   GROQ_MODEL: llama-3.1-8b-instant
